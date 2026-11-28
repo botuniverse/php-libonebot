@@ -1,5 +1,13 @@
 # 更新日志
 
+## v0.7.0 (2026-11-28)
+
+- Swoole 驱动新增 TaskWorker 支持：`SwooleDriver::task()` / `taskwait()` / `finish()`，以及 `supportsTaskWorker()` / `getTaskWorkerNum()` / `isTaskWorker()`。
+- 新增 `TaskEvent`、`TaskFinishEvent` 事件，监听器可通过 `TaskEvent::setResult()` 回传任务结果。
+- 兼容 Swoole 的两种 `onTask` 签名（默认四参数与 `task_use_object` / `task_enable_coroutine` 的 `Swoole\Server\Task` 对象）。
+- `Driver` 基类新增 TaskWorker 能力默认实现：不支持的驱动调用 `task()` 会抛 `RuntimeException`。
+- 说明：使用 TaskWorker 仍需在 `swoole_set` 中配置 `task_worker_num`，并在启动前注册 `onTask`（本驱动会在 `server->start()` 前自动注册）。
+
 ## v0.4.0 (2022-7-14)
 
 - 更新内容较多，可能

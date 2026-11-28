@@ -215,6 +215,73 @@ class SwooleDriver extends Driver
     }
 
     /**
+     * 当前驱动是否启用了 TaskWorker。
+     */
+    public function supportsTaskWorker(): bool
+    {
+        return $this->getTaskWorkerNum() > 0;
+    }
+
+    /**
+     * 获取 TaskWorker 进程数量。
+     */
+    public function getTaskWorkerNum(): int
+    {
+        return (int) ($this->server_set['task_worker_num'] ?? 0);
+    }
+
+    /**
+     * 向 TaskWorker 投递一个异步任务。
+     *
+     * 只能在普通 Worker（HTTP/WebSocket 等）进程中使用；在 TaskWorker 内调用会返回 false。
+     *
+     * @param  mixed     $data 任务数据（必须可被 Swoole 序列化）
+     * @return false|int 成功返回 task_id（可能为 0），失败返回 false
+     */
+    public function task($data)
+    {
+        if (!$this->supportsTaskWorker() || $this->server === null || $this->isTaskWorker()) {
+            return false;
+        }
+        return $this->server->task($data);
+    }
+
+    /**
+     * 向 TaskWorker 投递任务并同步等待结果。
+     *
+     * @param  mixed $data    任务数据（必须可被 Swoole 序列化）
+     * @param  float $timeout 超时时间（秒）
+     * @return mixed 任务返回值；失败返回 false
+     */
+    public function taskwait($data, float $timeout = 0.5)
+    {
+        if (!$this->supportsTaskWorker() || $this->server === null || $this->isTaskWorker()) {
+            return false;
+        }
+        return $this->server->taskwait($data, $timeout);
+    }
+
+    /**
+     * 在 TaskWorker 中回传任务结果。
+     *
+     * @param mixed $data 任务返回值
+     */
+    public function finish($data = null): void
+    {
+        if ($this->server !== null && $this->isTaskWorker()) {
+            $this->server->finish($data);
+        }
+    }
+
+    /**
+     * 当前进程是否为 TaskWorker 进程。
+     */
+    public function isTaskWorker(): bool
+    {
+        return $this->server !== null && (bool) $this->server->taskworker;
+    }
+
+    /**
      * 初始化 Websocket 服务端，注册 WS 连接、收到消息和断开连接三种事件的顶层回调
      *
      * @param Port|Server $obj    Server 或 Port 对象
@@ -251,6 +318,13 @@ class SwooleDriver extends Driver
         // 不注册的话，「worker 起来就死、Manager 无限重启」这类问题会完全静默，
         // 现场只能看到 CPU 被打满，日志里一个字都没有。
         $this->server->on('workererror', [TopEventListener::getInstance(), 'onWorkerError']);
+
+        // 启用 task_worker_num 时，Swoole 要求在 server->start() 前注册 onTask 回调，
+        // 否则 start_check 会直接失败。这里仅在显式配置了 task worker 时注册。
+        if ($this->getTaskWorkerNum() > 0) {
+            $this->server->on('task', [TopEventListener::getInstance(), 'onTask']);
+            $this->server->on('finish', [TopEventListener::getInstance(), 'onFinish']);
+        }
     }
 
     /**
