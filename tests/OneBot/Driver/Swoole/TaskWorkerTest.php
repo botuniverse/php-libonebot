@@ -12,6 +12,8 @@ use PHPUnit\Framework\TestCase;
  *
  * @internal
  * @requires extension swoole
+ * @runInSeparateProcess
+ * @preserveGlobalState disabled
  */
 class TaskWorkerTest extends TestCase
 {

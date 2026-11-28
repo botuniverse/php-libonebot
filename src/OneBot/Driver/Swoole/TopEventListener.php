@@ -29,6 +29,7 @@ use Swoole\Http\Request;
 use Swoole\Http\Response;
 use Swoole\Server;
 use Swoole\Server\Task;
+use Swoole\Server\TaskResult;
 use Swoole\WebSocket\Frame;
 use Swoole\WebSocket\Server as SwooleWebSocketServer;
 
@@ -164,10 +165,20 @@ class TopEventListener
     /**
      * Swoole TaskWorker 的顶层 Finish 事件回调。
      *
-     * @param mixed $data 任务返回值
+     * `event_object=true` 时 Swoole 传入 `Swoole\Server\TaskResult`，默认传入 `(int $task_id, mixed $data)`。
+     *
+     * @param int|TaskResult $task_or_id
+     * @param mixed          $data       任务返回值（默认三参数模式）
      */
-    public function onFinish(Server $server, int $task_id, $data): void
+    public function onFinish(Server $server, $task_or_id, $data = null): void
     {
+        if ($task_or_id instanceof TaskResult) {
+            $task_id = (int) $task_or_id->task_id;
+            $data = $task_or_id->data;
+        } else {
+            $task_id = (int) $task_or_id;
+        }
+
         $event = new TaskFinishEvent($task_id, $data);
         ob_event_dispatcher()->dispatchWithHandler($event);
     }
