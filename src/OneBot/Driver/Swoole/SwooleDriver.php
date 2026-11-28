@@ -286,6 +286,11 @@ class SwooleDriver extends Driver
             return;
         }
 
+        // 协程模式下没有当前 Task（例如在任务处理器的子协程里调用），不能回退到 Server::finish()
+        if (!empty($this->server_set['task_enable_coroutine'])) {
+            return;
+        }
+
         if ($this->server !== null) {
             $this->server->finish($data);
             TaskContext::markFinished();
