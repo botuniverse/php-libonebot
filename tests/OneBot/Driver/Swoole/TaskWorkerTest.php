@@ -18,9 +18,7 @@ class TaskWorkerTest extends TestCase
     public function testTaskWorkerConfigIsReadFromServerSet(): void
     {
         $driver = SwooleDriver::getInstance();
-
-        $property = new \ReflectionProperty($driver, 'server_set');
-        $property->setValue($driver, [
+        $driver->setServerSet([
             'worker_num' => 1,
             'task_worker_num' => 2,
         ]);

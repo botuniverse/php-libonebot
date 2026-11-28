@@ -138,15 +138,27 @@ class TopEventListener
             $task_id = (int) $task_or_id;
         }
 
-        $event = new TaskEvent($task_id, (int) $worker_id, $data);
-        ob_event_dispatcher()->dispatchWithHandler($event);
-        $result = $event->hasResult() ? $event->getResult() : null;
+        TaskContext::begin($task);
+        try {
+            $event = new TaskEvent($task_id, (int) $worker_id, $data);
+            ob_event_dispatcher()->dispatchWithHandler($event);
+            $result = $event->hasResult() ? $event->getResult() : null;
 
-        if ($task !== null) {
-            $task->finish($result);
-            return null;
+            // 监听器可能已经调用过 SwooleDriver::finish()，这里避免重复回传。
+            // 协程模式必须显式 finish（返回 null 不会触发 onFinish）；默认模式显式 finish 也能正确处理 null 结果。
+            if (!TaskContext::isFinished()) {
+                if ($task !== null) {
+                    $task->finish($result);
+                } else {
+                    $server->finish($result);
+                }
+                TaskContext::markFinished();
+            }
+        } finally {
+            TaskContext::clear();
         }
-        return $result;
+
+        return null;
     }
 
     /**

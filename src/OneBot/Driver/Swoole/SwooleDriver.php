@@ -147,6 +147,12 @@ class SwooleDriver extends Driver
                 }, false);
                 $this->server->addProcess($process);
             }
+            // 使用最终生效的 server_set 注册 Task 回调：setServerSet()/DriverInitEvent 可能在这里之前修改配置
+            if ($this->getTaskWorkerNum() > 0) {
+                $this->server->on('task', [TopEventListener::getInstance(), 'onTask']);
+                $this->server->on('finish', [TopEventListener::getInstance(), 'onFinish']);
+            }
+
             $this->server->set($this->server_set);
 
             // 开启协程 Hook（对应 config: global.swoole_options.coroutine_hook_flags）。
@@ -268,8 +274,21 @@ class SwooleDriver extends Driver
      */
     public function finish($data = null): void
     {
-        if ($this->server !== null && $this->isTaskWorker()) {
+        if (!$this->isTaskWorker()) {
+            return;
+        }
+
+        // task_enable_coroutine 下 Swoole 禁止 Server::finish()，必须使用当前 Task 对象
+        $task = TaskContext::getTask();
+        if ($task !== null) {
+            $task->finish($data);
+            TaskContext::markFinished();
+            return;
+        }
+
+        if ($this->server !== null) {
             $this->server->finish($data);
+            TaskContext::markFinished();
         }
     }
 
@@ -318,13 +337,6 @@ class SwooleDriver extends Driver
         // 不注册的话，「worker 起来就死、Manager 无限重启」这类问题会完全静默，
         // 现场只能看到 CPU 被打满，日志里一个字都没有。
         $this->server->on('workererror', [TopEventListener::getInstance(), 'onWorkerError']);
-
-        // 启用 task_worker_num 时，Swoole 要求在 server->start() 前注册 onTask 回调，
-        // 否则 start_check 会直接失败。这里仅在显式配置了 task worker 时注册。
-        if ($this->getTaskWorkerNum() > 0) {
-            $this->server->on('task', [TopEventListener::getInstance(), 'onTask']);
-            $this->server->on('finish', [TopEventListener::getInstance(), 'onFinish']);
-        }
     }
 
     /**
