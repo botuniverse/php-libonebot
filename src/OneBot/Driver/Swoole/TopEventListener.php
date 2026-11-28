@@ -14,6 +14,8 @@ use OneBot\Driver\Event\Process\ManagerStopEvent;
 use OneBot\Driver\Event\Process\WorkerExitEvent;
 use OneBot\Driver\Event\Process\WorkerStartEvent;
 use OneBot\Driver\Event\Process\WorkerStopEvent;
+use OneBot\Driver\Event\Task\TaskEvent;
+use OneBot\Driver\Event\Task\TaskFinishEvent;
 use OneBot\Driver\Event\WebSocket\WebSocketCloseEvent;
 use OneBot\Driver\Event\WebSocket\WebSocketMessageEvent;
 use OneBot\Driver\Event\WebSocket\WebSocketOpenEvent;
@@ -26,6 +28,8 @@ use Psr\Http\Message\ResponseInterface;
 use Swoole\Http\Request;
 use Swoole\Http\Response;
 use Swoole\Server;
+use Swoole\Server\Task;
+use Swoole\Server\TaskResult;
 use Swoole\WebSocket\Frame;
 use Swoole\WebSocket\Server as SwooleWebSocketServer;
 
@@ -107,6 +111,76 @@ class TopEventListener
         if ($tripped && (string) $driver->getParam('worker_crash_action', 'shutdown') !== 'none') {
             $server->shutdown();
         }
+    }
+
+    /**
+     * Swoole TaskWorker 的顶层 Task 事件回调。
+     *
+     * Swoole 有两种回调签名：
+     * - 默认（`task_use_object` / `task_enable_coroutine` 关闭）：`(Server $server, int $task_id, int $worker_id, mixed $data)`
+     * - 开启对象/协程模式：`(Server $server, Swoole\Server\Task $task)`
+     *
+     * 这里统一转换为 {@see TaskEvent} 交给上层监听，并把监听器设置的结果回传给 `onFinish`。
+     *
+     * @param  mixed $task_or_id
+     * @param  mixed $data
+     * @param  mixed $worker_id
+     * @return mixed
+     */
+    public function onTask(Server $server, $task_or_id, $worker_id = 0, $data = null)
+    {
+        if ($task_or_id instanceof Task) {
+            $task = $task_or_id;
+            $task_id = (int) $task->id;
+            $worker_id = (int) $task->worker_id;
+            $data = $task->data;
+        } else {
+            $task = null;
+            $task_id = (int) $task_or_id;
+        }
+
+        TaskContext::begin($task);
+        try {
+            $event = new TaskEvent($task_id, (int) $worker_id, $data);
+            ob_event_dispatcher()->dispatchWithHandler($event);
+            $result = $event->hasResult() ? $event->getResult() : null;
+
+            // 监听器可能已经调用过 SwooleDriver::finish()，这里避免重复回传。
+            // 协程模式必须显式 finish（返回 null 不会触发 onFinish）；默认模式显式 finish 也能正确处理 null 结果。
+            if (!TaskContext::isFinished()) {
+                if ($task !== null) {
+                    $task->finish($result);
+                } else {
+                    $server->finish($result);
+                }
+                TaskContext::markFinished();
+            }
+        } finally {
+            TaskContext::clear();
+        }
+
+        return null;
+    }
+
+    /**
+     * Swoole TaskWorker 的顶层 Finish 事件回调。
+     *
+     * `event_object=true` 时 Swoole 传入 `Swoole\Server\TaskResult`，默认传入 `(int $task_id, mixed $data)`。
+     *
+     * @param int|TaskResult $task_or_id
+     * @param mixed          $data       任务返回值（默认三参数模式）
+     */
+    public function onFinish(Server $server, $task_or_id, $data = null): void
+    {
+        if ($task_or_id instanceof TaskResult) {
+            $task_id = (int) $task_or_id->task_id;
+            $data = $task_or_id->data;
+        } else {
+            $task_id = (int) $task_or_id;
+        }
+
+        $event = new TaskFinishEvent($task_id, $data);
+        ob_event_dispatcher()->dispatchWithHandler($event);
     }
 
     /**

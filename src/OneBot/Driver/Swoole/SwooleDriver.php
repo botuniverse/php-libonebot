@@ -147,6 +147,12 @@ class SwooleDriver extends Driver
                 }, false);
                 $this->server->addProcess($process);
             }
+            // 使用最终生效的 server_set 注册 Task 回调：setServerSet()/DriverInitEvent 可能在这里之前修改配置
+            if ($this->getTaskWorkerNum() > 0) {
+                $this->server->on('task', [TopEventListener::getInstance(), 'onTask']);
+                $this->server->on('finish', [TopEventListener::getInstance(), 'onFinish']);
+            }
+
             $this->server->set($this->server_set);
 
             // 开启协程 Hook（对应 config: global.swoole_options.coroutine_hook_flags）。
@@ -212,6 +218,91 @@ class SwooleDriver extends Driver
     public function getSwooleServer()
     {
         return $this->server;
+    }
+
+    /**
+     * 当前驱动是否启用了 TaskWorker。
+     */
+    public function supportsTaskWorker(): bool
+    {
+        return $this->getTaskWorkerNum() > 0;
+    }
+
+    /**
+     * 获取 TaskWorker 进程数量。
+     */
+    public function getTaskWorkerNum(): int
+    {
+        return (int) ($this->server_set['task_worker_num'] ?? 0);
+    }
+
+    /**
+     * 向 TaskWorker 投递一个异步任务。
+     *
+     * 只能在普通 Worker（HTTP/WebSocket 等）进程中使用；在 TaskWorker 内调用会返回 false。
+     *
+     * @param  mixed     $data 任务数据（必须可被 Swoole 序列化）
+     * @return false|int 成功返回 task_id（可能为 0），失败返回 false
+     */
+    public function task($data)
+    {
+        if (!$this->supportsTaskWorker() || $this->server === null || $this->isTaskWorker()) {
+            return false;
+        }
+        return $this->server->task($data);
+    }
+
+    /**
+     * 向 TaskWorker 投递任务并同步等待结果。
+     *
+     * @param  mixed $data    任务数据（必须可被 Swoole 序列化）
+     * @param  float $timeout 超时时间（秒）
+     * @return mixed 任务返回值；失败返回 false
+     */
+    public function taskwait($data, float $timeout = 0.5)
+    {
+        if (!$this->supportsTaskWorker() || $this->server === null || $this->isTaskWorker()) {
+            return false;
+        }
+        return $this->server->taskwait($data, $timeout);
+    }
+
+    /**
+     * 在 TaskWorker 中回传任务结果。
+     *
+     * @param mixed $data 任务返回值
+     */
+    public function finish($data = null): void
+    {
+        if (!$this->isTaskWorker()) {
+            return;
+        }
+
+        // task_enable_coroutine 下 Swoole 禁止 Server::finish()，必须使用当前 Task 对象
+        $task = TaskContext::getTask();
+        if ($task !== null) {
+            $task->finish($data);
+            TaskContext::markFinished();
+            return;
+        }
+
+        // 协程模式下没有当前 Task（例如在任务处理器的子协程里调用），不能回退到 Server::finish()
+        if (!empty($this->server_set['task_enable_coroutine'])) {
+            return;
+        }
+
+        if ($this->server !== null) {
+            $this->server->finish($data);
+            TaskContext::markFinished();
+        }
+    }
+
+    /**
+     * 当前进程是否为 TaskWorker 进程。
+     */
+    public function isTaskWorker(): bool
+    {
+        return $this->server !== null && (bool) $this->server->taskworker;
     }
 
     /**

@@ -140,6 +140,65 @@ abstract class Driver
     }
 
     /**
+     * 当前驱动是否支持 TaskWorker。
+     *
+     * 默认不支持，具体驱动（如 SwooleDriver）可按配置覆盖。
+     */
+    public function supportsTaskWorker(): bool
+    {
+        return false;
+    }
+
+    /**
+     * 获取 TaskWorker 进程数量。
+     */
+    public function getTaskWorkerNum(): int
+    {
+        return 0;
+    }
+
+    /**
+     * 向 TaskWorker 投递一个异步任务。
+     *
+     * @param  mixed     $data 任务数据（必须可被驱动序列化）
+     * @return false|int 成功返回任务 ID（Swoole 的 task_id 可能为 0），失败返回 false
+     */
+    public function task($data)
+    {
+        throw new \RuntimeException('The current driver does not support task workers');
+    }
+
+    /**
+     * 向 TaskWorker 投递任务并同步等待结果。
+     *
+     * @param  mixed $data    任务数据（必须可被驱动序列化）
+     * @param  float $timeout 超时时间（秒）
+     * @return mixed 任务返回值；失败返回 false
+     */
+    public function taskwait($data, float $timeout = 0.5)
+    {
+        throw new \RuntimeException('The current driver does not support task workers');
+    }
+
+    /**
+     * 在 TaskWorker 中回传任务结果。
+     *
+     * @param mixed $data 任务返回值
+     */
+    public function finish($data = null): void
+    {
+        throw new \RuntimeException('The current driver does not support task workers');
+    }
+
+    /**
+     * 当前进程是否为 TaskWorker 进程。
+     */
+    public function isTaskWorker(): bool
+    {
+        return false;
+    }
+
+    /**
      * 运行驱动
      */
     abstract public function run(): void;
